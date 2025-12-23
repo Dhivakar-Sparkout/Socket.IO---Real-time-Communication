@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Modular Socket.IO Chat</title>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+      background: #f7f7f7;
+    }
+
+    #login, #chat {
+      max-width: 900px;
+      margin: auto;
+      background: #fff;
+      padding: 20px;
+      border-radius: 6px;
+      box-shadow: 0 0 10px #ddd;
+    }
+
+    #chat { display: none; }
+
+    .flex { display: flex; gap: 20px; }
+    .col { flex: 1; }
+
+    #messages, #users, #rooms {
+      border: 1px solid #ccc;
+      height: 200px;
+      overflow-y: auto;
+      background: #fafafa;
+      padding: 10px;
+      border-radius: 4px;
+    }
+
+    .msg {
+      padding: 5px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #e6e6e6;
+    }
+
+    .system {
+      color: #888;
+      font-style: italic;
+    }
+
+    .private {
+      background: #eef;
+      padding: 3px 6px;
+      border-radius: 4px;
+      display: inline-block;
+      margin-top: 3px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+
+<body>
+
+<div id="login">
+  <h2>Login</h2>
+
+  <label>Username:</label><br>
+  <input id="username" placeholder="john"><br><br>
+
+  <label>User ID:</label><br>
+  <input id="userid" placeholder="u1"><br><br>
+
+  <button id="btnLogin">Login & Connect</button>
+</div>
+
+<div id="chat">
+  <h2>Real-time Chat</h2>
+
+  <div class="flex">
+    <div class="col">
+      <h3>Join a Room</h3>
+
+      <input id="roomName" placeholder="general">
+      <button id="btnJoin">Join</button>
+      <button id="btnLeave">Leave</button>
+
+      <h3>Messages</h3>
+      <div id="messages"></div>
+
+      <br>
+      <input id="msgText" style="width:70%" placeholder="Type message...">
+      <button id="btnSend">Send</button>
+    </div>
+
+    <div class="col">
+      <h3>Online Users</h3>
+      <div id="users"></div>
+
+      <h3>Private Message</h3>
+      <input id="toUserId" placeholder="Receiver userId(u1,u2)"><br><br>
+      <input id="privateText" placeholder="Type private message..." style="width:100%"><br><br>
+      <button id="btnPrivate">Send Private</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let socket = null;
+  let currentRoom = null;
+  const apiUrl = "http://localhost:3000";
+
+  document.getElementById("btnLogin").onclick = async () => {
+    const username = document.getElementById("username").value.trim();
+    const userId = document.getElementById("userid").value.trim();
+
+    if (!username || !userId) return alert("Enter username and userId");
+
+    const res = await fetch(apiUrl + "/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, userId })
+    });
+
+    const { token } = await res.json();
+    if (!token) return alert("Login failed");
+
+    connectSocket(token);
+    document.getElementById("login").style.display = "none";
+    document.getElementById("chat").style.display = "block";
+  };+
+
+  function connectSocket(token) {
+    socket = io(apiUrl, { auth: { token } });
+
+    socket.on("connect", () => appendSystem("Connected to server."));
+
+    socket.on("connected", (data) =>
+      appendSystem(`Welcome ${data.username || data.user?.username}`)
+    );
+
+    socket.on("presence:online", displayOnlineUsers);
+
+   socket.on("room:notice", (text) => {
+  appendSystem(text);
+});
+
+
+    socket.on("room:message", (msg) => {
+      if (!msg?.from || !msg?.text) return;
+      if (msg.room === currentRoom) {
+        appendMessage(msg.from.username, msg.text);
+      }
+    });
+
+    socket.on("private:message", (msg) => {
+      if (!msg?.from || !msg?.text) return;
+      appendPrivate(msg.from.username, msg.text);
+    });
+
+    socket.on("errorMessage", (err) => appendSystem("Error: " + err));
+  }
+
+  document.getElementById("btnJoin").onclick = () => {
+    const room = document.getElementById("roomName").value.trim();
+    if (!room) return alert("Enter room name");
+
+    currentRoom = room;
+    socket.emit("joinRoom", { room });
+    appendSystem("Joined room " + room);
+  };
+
+  document.getElementById("btnLeave").onclick = () => {
+    if (!currentRoom) return;
+    socket.emit("leaveRoom", { room: currentRoom });
+    appendSystem("Left room " + currentRoom);
+    currentRoom = null;
+  };
+
+  document.getElementById("btnSend").onclick = () => {
+    const text = document.getElementById("msgText").value.trim();
+    if (!currentRoom || !text) return;
+
+    socket.emit("room:message", { room: currentRoom, text });
+    document.getElementById("msgText").value = "";
+  };
+
+  document.getElementById("btnPrivate").onclick = () => {
+    const toUserId = document.getElementById("toUserId").value.trim();
+    const text = document.getElementById("privateText").value.trim();
+    if (!toUserId || !text) return;
+
+    socket.emit("private:message", { toUserId, text });
+    document.getElementById("privateText").value = "";
+  };
+
+  function displayOnlineUsers(users) {
+    const div = document.getElementById("users");
+    div.innerHTML = "";
+    users.forEach(u => {
+      div.innerHTML += `<div class="msg">${u.username} (${u.userId})</div>`;
+    });
+  }
+
+  function appendMessage(user, text) {
+    const div = document.getElementById("messages");
+    div.innerHTML += `<div class="msg"><strong>${user}:</strong> ${text}</div>`;
+    div.scrollTop = div.scrollHeight;
+  }
+
+  function appendSystem(text) {
+    const div = document.getElementById("messages");
+    div.innerHTML += `<div class="msg system">${text}</div>`;
+    div.scrollTop = div.scrollHeight;
+  }
+
+  function appendPrivate(user, text) {
+    const div = document.getElementById("messages");
+    div.innerHTML += `
+      <div class="msg">
+        <strong>${user}:</strong> ${text}
+        <div class="private">Private</div>
+      </div>`;
+    div.scrollTop = div.scrollHeight;
+  }
+</script>
+
+</body>
+</html>
